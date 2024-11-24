@@ -13,66 +13,66 @@ of the consensus algorithm. Using the same proposal number for
 all instances, it can do this by sending a single reasonably short message
 to the other servers. 
 
-That means you send the `prepare` message once and then stream the `accept` messages afterwards. The original 1998 paper also described the [The Multi-Decree Parliament](https://lamport.azurewebsites.net/pubs/lamport-paxos.pdf) as the Paxos protocol, not the Single-Decree Synod. 
+That means you send the `prepare` message once and then stream the `accept` messages afterwards. The original 1998 paper also described the [The Multi-Decree Parliament](https://lamport.azurewebsites.net/pubs/lamport-paxos.pdf) as the Paxos protocol, not the Single-Decree Synod part of that paper. 
 
 Another common confusion is not comprehending that failover safety is designed into Paxos as proposal numbers must be unique to each leader on page 8:
 
 > Diﬀerent proposers choose their numbers from disjoint sets of numbers, so two diﬀerent pro-
 posers never issue a proposal with the same number.  
 
-Remarkably, even papers published in late 2013 miss this core feature of the algorithm and choose an unsafe global log index number as the Paxos number, which is actually a violation of the algorithm, which then requires them to use a slow custom leader election mechanism to gain safety. 
+Remarkably, even papers published in late 2013 miss this core feature of the algorithm and choose an unsafe global log index number as the Paxos number, which is a violation of the algorithm, requiring them to use a slow custom leader election mechanism to gain safety. 
 
-There is no mystery about how to achieve this. It is trivially achieved by encoding a "node unique number" into the least significant bits of the number used to compare messages. 
+There is no mystery about how to achieve this. It is trivially achieved by encoding a "node unique number" into the least significant bits of the ballot number used in the `prepare` and `accept` messages. 
 
 Yet another common confusion is that Paxos uses a distinguished leader node. On page 6:
 
 > The algorithm chooses a leader, which plays the roles of the distinguished proposer and the distinguished learner. 
 
-The list of common confusions seems endless. It does not help that the first paper, eventually published in 1998, was a colossal pedagogical blunder. Yet there is also something more troubling going on here that counter-factual information has eclipsed the factual information which is in plain sight. It is purely this tragedy that has propelled me to spend an unreasonable amount of time trying to set the record straight. 
+The list of common confusions seems endless. It does not help that the first paper, eventually published in 1998, was a colossal pedagogical blunder. Yet something more troubling is that counterfactual information has eclipsed the factual information in plain sight. This tragedy has propelled me to spend a not-insignificant amount of time trying to set the record straight.  
 
 ## Problem Statement
 
 Paxos is an algorithm for fixing many values across a cluster. This is known as the consensus problem:
 
-> Assume a collection of client processes which may propose a value. A consensus algorithm ensures that a single one amongst the proposed values is chosen.
+> Assume a collection of client processes which may propose a value. A consensus algorithm ensures that only one value among all proposed values is chosen.
 
-If that seems two abstract consider a sports ticket selling website where the last ticket to the superbowl is on sale. Thousands of web browser (`clients`) will offer (`propose`) the details (`value`) of different people be applied (`fixed`) against that unique ticket number (`slot`). 
+If that seems abstract, consider a sports ticket-selling website where the last ticket to the Super Bowl is on sale. Thousands of web browsers (`clients`) will offer (`propose`) the details (`value`) of different people to be applied (`fixed`) against that unique ticket number (`slot`). 
 
 The algorithm lets a mathematical majority of nodes agree on many values concurrently. Chaining values together into a meaningful protocol to provide a reliable service is left as an exercise to the reader. 
 
-It helps to have a simple example in mind. For this discussion, we assume we want to replicate a file-backed map as a trivial key-value datastore across three different servers. In practice, any client-to-server network traffic can be replicated using the approach detailed in this post. 
+It helps to have a simple example in mind. Assume we want to replicate a file-backed map as a trivial key-value datastore across three different servers for this discussion. In practice, any client-to-server network traffic can be replicated using the approach detailed in this post. 
 
-One thing which may cause confusion is that your application may label "value" as meaning one thing (i.e. something held in a replicated map), but Paxos calls "value" the next command you are trying to get consistent across the cluster us as a binary encoding of a `put(k,v)` or `remove(k)` remote proceedure call.
+One thing that may confuse you is that your application may label "value" as something held in a replicated map. Paxos calls "value" the command you are trying to fix as being consistent across the cluster. This might be a binary encoding of a `put(k,v)` or `remove(k)` remote procedure call.
 
-In our map example above the operations do not commute; they need to be applied in the same order at every node in the cluster else the maps will not match the leaders. If we label each command with a sequential index we can enforce the ordering. 
+In our map example above, the operations do not commute; they need to be applied in the same order at every node in the cluster; otherwise, the maps will not match the leaders. If we label each command with a sequential index, we can enforce the ordering. 
 
 ## Multi-Paxos Numbers For Replication
 
-The description of multi-Paxos on Wikipedia (as at late October 2014) includes a counter:
+The description of multi-Paxos on Wikipedia (as of late October 2014) includes a counter:
 
 > To achieve multi-Paxos, the instance number `I` is included along with each value. 
 
 The paper Paxos Made Simple clarifies that it is the absolute counter of the number of instances of the algorithm. The leader sends `accept(I,N,V)` where `I` is the instance counter, `N` is the proposal number unique to a leader, and `V` is the value being proposed by the leader for that instance. I am going to clarify the definition of the counter to be more specific:
 
-> Let `S` be the logical log index or "slot", that is included along with each value, which must be made contiguous and unique across all committed values at all nodes.
+> Let `S` be the logical log index or "slot" included with each value, whose values must be made consistent and gap-free across all servers. 
 
-Each `S` is logically a slot in commit history into which leaders propose values, for which a value must be fixed, and which must be applied in order. The [Spinnaker](http://www.vldb.org/pvldb/vol4/p243-rao.pdf) paper describing transaction log replication with Paxos also uses this definition. 
+Each `S` is logically a slot in commit history into which leaders propose commands, which must be fixed across all servers and applied in order at each server. The [Spinnaker](http://www.vldb.org/pvldb/vol4/p243-rao.pdf) paper describing transaction log replication with Paxos also uses this definition. 
 
-Clients are not shown the effect of the command at each slot until after it is acknowledged by a majority of nodes in the cluster. At which point the Paxos algorithm ensures that the value at the slot will not change. The log index allows for consensus to be performed in parallel on different slots using the same `N`. A leader may stream `accept(S,N,V)` messages in log order using `S,S+1,S+2,..,S+i`. 
+Clients are not shown the effect of the command at each slot until a majority of nodes in the cluster acknowledge it. When a majority of servers have accepted the value, the Paxos algorithm ensures that the value at the slot will not change. The log index allows consensus to be performed in parallel on different slots using the same `N`. A leader may stream `accept(S,N,V)` messages in log order using `S,S+1,S+2,..,S+i`. 
 
 It is a common misconception that the original Paxos papers don't use a stable leader. In Paxos Made Simple, on page 6 in the section entitled The Implementation, Lamport wrote:
 
 > The algorithm chooses a leader, which plays the roles of the distinguished proposer and the distinguished learner.
 
-This is simply achieved using the "Phase 1" messaging of `prepare` and the response `promise`. There is no requirement to perform a separate leadership election. Simple hearbeats and timeouts may be used. 
+This is achieved using the "Phase 1" messaging of `prepare` and the response `promise`. A separate leadership election is not required. Simple heartbeats and timeouts may be used as described below. 
 
-Due to leadership changes, a particular value may be proposed into a given slot `S` by one leader and then fixed by another using a different `N`. Leader failovers can also cause different values to be proposed into the same slot by different leaders. Paxos requires that `N` is unique to a node so there cannot be a clash between two leaders. We can make unique numbers by encoding the node identifier in the lower bits of the number. A counter can be used for the higher bits. 
+Due to leadership changes, a particular value may be proposed into a given slot `S` by one leader using `N` and then fixed by another using a different `N'`. Leader failovers can also cause alternative leaders to propose different values into the same slot. Paxos requires that `N` is unique to a node so clashes can be resolved by always preferring the higher number. We can make unique numbers by encoding the node identifier in the lower bits of the number. A simple counter can be used for the higher bits. 
 
-In this essay we will use a decimal notification such as `N=45.3` where the node number is `3` which is held in the lower decimal part `0.3` and the counter is the whole part `45`. In practice we can use binary and any number of bytes we chose for the counter and the node identifier.  
+In this essay, we will use a decimal notification such as `N=45.3`, where the node number is `3`, which is held in the lower decimal part `0.3`, and the counter is the whole part `45`. In practice, we can use binary and any number of bytes.   
 
-If, during a network partition, we have multiple nodes attempting to lead, who all got a different value accepted into the same slot by a minority, with no majority, the round fails. 
+If, during a network partition, we have multiple nodes attempting to lead, who all got a different value accepted into the same slot by a minority, with no majority, the round fails. The term counter is incremented at each node to fix the failed slot. This will not happen under stable leadership. It will only happen when nodes attempt to take over the leadership. 
 
-Each leader will use a new higher `N'` at the next round to attempt to fix a value into that slot with a fresh `accept(S,N',V)` message. This means that for any given `{N,S}` pair, there is only one unique proposed `V`.
+Each leader will use a new higher `N'` at the next round to attempt to fix a value into that slot with a fresh `accept(S,N',V)` message. This means that for any given `{N,S}` pair, only one unique proposed `V` exists.
 
 ## Choosing A Value: Fix It And Then Commit It
 
