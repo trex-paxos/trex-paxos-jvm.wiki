@@ -1,20 +1,36 @@
 # Cluster Replication With Paxos for the Java Virtual Machine
 
-This essay as originally published on WordPress in 2014 as [Cluster Replication With Paxos](https://simbo1905.wordpress.com/2014/10/28/transaction-log-replication-with-paxos/).
+An original version of this essay was initially published on WordPress in 2014 as [Cluster Replication With Paxos](https://simbo1905.wordpress.com/2014/10/28/transaction-log-replication-with-paxos/). It is significant as it was the year the Raft paper was published. 
 
-In my blog post [The Trial Of Paxos Algorithm](https://simbo1905.wordpress.com/2014/10/05/in-defence-of-the-paxos-consensus-algorithm/), I made the case for the defence of the Paxos algorithm. In this essay, we will delve into a tough problem that Paxos solves; state replication across a cluster of replicas using atomic broadcast. 
+If you actually read the papers, maintaining primary ordering on secondary servers is straightforward to achieve using Paxos without affecting correctness or efficiency. This is done with the mathematical minimum number of message exchanges. This may be a surprising result to any reader who has looked at Zookeeper Atomic Broadcast [ZAB](http://web.stanford.edu/class/cs347/reading/zab.pdf) and [Raft](https://ramcloud.stanford.edu/wiki/download/attachments/11370504/raft.pdf). You don't need an external leader election service like the one used in the [Spinnaker](http://www.vldb.org/pvldb/vol4/p243-rao.pdf) or [PaxStore](http://link.springer.com/chapter/10.1007%2F978-3-662-44917-2_39) papers. 
 
-It turns out that maintaining primary ordering on secondary servers is straightforward to achieve using Paxos without affecting correctness or efficiency. This is done with the mathematically minimum number of message exchanges. 
+I am not claiming any innovation or invention in this post; it is simply my attempt to demystify the subject. I assert that it is possible to implement the protocol described in the 2001 paper [Paxos Made Simple](https://lamport.azurewebsites.net/pubs/paxos-simple.pdf) to make a safe and efficient cluster replication algorithm. Please look at that paper for definitions of the messages and terminology used in this post.
 
-This may be a surprising result to any reader who has looked at Zookeeper Atomic Broadcast [ZAB](http://web.stanford.edu/class/cs347/reading/zab.pdf) and [Raft](https://ramcloud.stanford.edu/wiki/download/attachments/11370504/raft.pdf). You don't need an external leader election service like the one used in the [Spinnaker](http://www.vldb.org/pvldb/vol4/p243-rao.pdf) or [PaxStore](http://link.springer.com/chapter/10.1007%2F978-3-662-44917-2_39) papers. 
+A common confusion is not comprehending that Paxos is Multi-Paxos. The 2001 paper Paxos Made Simple by Leslie Lamport very clearly states on page 10:
 
-To be clear, I am not claiming any new innovation or invention in this post; it is simply my attempt to demystify the subject. I assert that it is possible to implement the protocol described in the 2001 paper [Paxos Made Simple](https://lamport.azurewebsites.net/pubs/paxos-simple.pdf) to make a safe and efficient cluster replication algorithm. For definitions of the messages and terminology used in this post, please refer to that paper.
+> A newly chosen leader executes phase 1 for infinitely many instances
+of the consensus algorithm. Using the same proposal number for
+all instances, it can do this by sending a single reasonably short message
+to the other servers. 
 
-A common confusion is not comprehending that Paxos is the [The Multi-Decree Parliament](https://lamport.azurewebsites.net/pubs/lamport-paxos.pdf) final solution not The Single-Decree Synod. Paxos is Multi-Paxos. 
+That means you send the `prepare` message once and then stream the `accept` messages after that. 
 
-Another common confusion is not comprehending that failover safety is designed into Paxos as proposal numbers must be unique to each leader; this is trivially achieved by encoding a "node unique number" into the least significant bits of the number used to compare messages. Remarkably, even papers published in late 2013 miss this core feature of the algorithm and choose an unsafe global log index number as the Paxos number, which is actually a violation of the algorithm, which then requires them to use a slow custom leader election mechanism to gain safety.
+The original 1998 paper also stated that very clearly. It describes the [The Multi-Decree Parliament](https://lamport.azurewebsites.net/pubs/lamport-paxos.pdf) as the Paxos protocol, not the Single-Decree Synod. 
 
-Yet another common confusion is that Paxos uses a [distinguished leader node](https://simbo1905.wordpress.com/2016/01/02/paxos-uses-leaders-multi-paxos-is-paxos/?subid1=20241121-1641-3860-b31e-81f8be90a45d). The list of common confusions seems endless. It very clearly evidences that no-one actually ever reads the actual original papers carefully. Obviously, it does not help that the very first paper eventually published in 1998 was a pedagogical blunder of collosial scale. 
+Another common confusion is not comprehending that failover safety is designed into Paxos as proposal numbers must be unique to each leader on page 8:
+
+> Diﬀerent proposers choose their numbers from disjoint sets of numbers, so two diﬀerent pro-
+posers never issue a proposal with the same number.  
+
+Remarkably, even papers published in late 2013 miss this core feature of the algorithm and choose an unsafe global log index number as the Paxos number, which is actually a violation of the algorithm, which then requires them to use a slow custom leader election mechanism to gain safety. 
+
+There is no mystery about how to achieve this. It is trivially achieved by encoding a "node unique number" into the least significant bits of the number used to compare messages. 
+
+Yet another common confusion is that Paxos uses a distinguished leader node. On page 6:
+
+> The algorithm chooses a leader, which plays the roles of the distinguished proposer and the distinguished learner. 
+
+The list of common confusions seems endless. It does not help that the first paper, eventually published in 1998, was a colossal pedagogical blunder. Yet there is also something more troubling going on here that counter-factual information has eclipsed the factual information which is in plain sight. It is purely this tragedy that has propelled me to spend an unreasonable amount of time trying to set the record straight. 
 
 ## Problem Statement
 
