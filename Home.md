@@ -15,12 +15,12 @@ to the other servers.
 
 That means you send the `prepare` message once and then stream the `accept` messages afterwards. The original 1998 paper also described the [The Multi-Decree Parliament](https://lamport.azurewebsites.net/pubs/lamport-paxos.pdf) as the Paxos protocol, not the Single-Decree Synod part of that paper. 
 
-Another common confusion is not comprehending that failover safety is designed into Paxos as proposal numbers must be unique to each leader on page 8:
+Another common confusion is not understanding that failover safety is designed into the Paxos algorithm, as proposal numbers must be unique to each leader. This is stated on page 8 as:
 
 > Diﬀerent proposers choose their numbers from disjoint sets of numbers, so two diﬀerent pro-
 posers never issue a proposal with the same number.  
 
-Remarkably, even papers published in late 2013 miss this core feature of the algorithm and choose an unsafe global log index number as the Paxos number, which is a violation of the algorithm, requiring them to use a slow custom leader election mechanism to gain safety. 
+Remarkably, even papers published in late 2013 miss this core feature of the algorithm and choose an unsafe global log index number as the Paxos number, which violates the algorithm and requires them to use a slow custom leader election mechanism to gain safety. 
 
 There is no mystery about how to achieve this. It is trivially achieved by encoding a "node unique number" into the least significant bits of the ballot number used in the `prepare` and `accept` messages. 
 
@@ -40,11 +40,15 @@ If that seems abstract, consider a sports ticket-selling website where the last 
 
 The algorithm lets a mathematical majority of nodes agree on many values concurrently. Chaining values together into a meaningful protocol to provide a reliable service is left as an exercise to the reader. 
 
-It helps to have a simple example in mind. Assume we want to replicate a file-backed map as a trivial key-value datastore across three different servers for this discussion. In practice, any client-to-server network traffic can be replicated using the approach detailed in this post. 
+It helps to have a simple example in mind. For this discussion, assume we want to replicate a file-backed map as a trivial key-value datastore across three different servers. In practice, any client-to-server network traffic can be replicated using the approach detailed in this post. 
 
-One thing that may confuse you is that your application may label "value" as something held in a replicated map. Paxos calls "value" the command you are trying to fix as being consistent across the cluster. This might be a binary encoding of a `put(k,v)` or `remove(k)` remote procedure call.
+One thing that may confuse you is that your application may label "value" as something held in a replicated map. Paxos calls "value" the command you are trying to fix as being consistent across the cluster. This is stated on page 8: 
 
-In our map example above, the operations do not commute; they need to be applied in the same order at every node in the cluster; otherwise, the maps will not match the leaders. If we label each command with a sequential index, we can enforce the ordering. 
+> A simple way to implement a distributed system is as a collection of clients that issue commands to a central server. The server can be described as a deterministic state machine that performs client commands in some sequence. The state machine has a current state; it performs a step by taking as input a command and producing an output and a new state. 
+
+When replicating a file-backed map as a trivial key-value datastore across three different servers, the commands may be a binary encoding of a `put(k,v)` or `remove(k)` remote procedure call.
+
+In our map example above, the operations do not commute; they must be applied in the same order at every node in the cluster; otherwise, the maps will not match the leaders. If we label each command with a sequential index, we can enforce the ordering. 
 
 ## Multi-Paxos Numbers For Replication
 
