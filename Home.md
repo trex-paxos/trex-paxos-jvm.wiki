@@ -13,9 +13,7 @@ of the consensus algorithm. Using the same proposal number for
 all instances, it can do this by sending a single reasonably short message
 to the other servers. 
 
-That means you send the `prepare` message once and then stream the `accept` messages after that. 
-
-The original 1998 paper also stated that very clearly. It describes the [The Multi-Decree Parliament](https://lamport.azurewebsites.net/pubs/lamport-paxos.pdf) as the Paxos protocol, not the Single-Decree Synod. 
+That means you send the `prepare` message once and then stream the `accept` messages afterwards. The original 1998 paper also described the [The Multi-Decree Parliament](https://lamport.azurewebsites.net/pubs/lamport-paxos.pdf) as the Paxos protocol, not the Single-Decree Synod. 
 
 Another common confusion is not comprehending that failover safety is designed into Paxos as proposal numbers must be unique to each leader on page 8:
 
