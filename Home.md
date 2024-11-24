@@ -1,6 +1,6 @@
 # Cluster Replication With Paxos for the Java Virtual Machine
 
-An original version of this essay was initially published on WordPress in 2014 as [Cluster Replication With Paxos](https://simbo1905.wordpress.com/2014/10/28/transaction-log-replication-with-paxos/). It is significant as it was the year the Raft paper was published. 
+An original version of this essay was initially published on WordPress in 2014 as [Cluster Replication With Paxos](https://simbo1905.wordpress.com/2014/10/28/transaction-log-replication-with-paxos/). That was the year the Raft paper was published. 
 
 If you actually read the papers, maintaining primary ordering on secondary servers is straightforward to achieve using Paxos without affecting correctness or efficiency. This is done with the mathematical minimum number of message exchanges. This may be a surprising result to any reader who has looked at Zookeeper Atomic Broadcast [ZAB](http://web.stanford.edu/class/cs347/reading/zab.pdf) and [Raft](https://ramcloud.stanford.edu/wiki/download/attachments/11370504/raft.pdf). You don't need an external leader election service like the one used in the [Spinnaker](http://www.vldb.org/pvldb/vol4/p243-rao.pdf) or [PaxStore](http://link.springer.com/chapter/10.1007%2F978-3-662-44917-2_39) papers. 
 
