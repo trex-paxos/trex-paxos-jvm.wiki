@@ -66,7 +66,7 @@ It is a common misconception that the original Paxos papers don't use a stable l
 
 > The algorithm chooses a leader, which plays the roles of the distinguished proposer and the distinguished learner.
 
-This is simply achieved using the "Phase 1" messaging of `prepare` and the response `promise`. There is no requirement to perform a separate leadership election. Simple hearbeats and timeouts can be used. 
+This is simply achieved using the "Phase 1" messaging of `prepare` and the response `promise`. There is no requirement to perform a separate leadership election. Simple hearbeats and timeouts may be used. 
 
 Due to leadership changes, a particular value may be proposed into a given slot `S` by one leader and then fixed by another using a different `N`. Leader failovers can also cause different values to be proposed into the same slot by different leaders. Paxos requires that `N` is unique to a node so there cannot be a clash between two leaders. We can make unique numbers by encoding the node identifier in the lower bits of the number. A counter can be used for the higher bits. 
 
@@ -78,52 +78,63 @@ Each leader will use a new higher `N'` at the next round to attempt to fix a val
 
 ## Choosing A Value: Fix It And Then Commit It
 
-We need to consider when a value is fixed, how that is learnt, and when it is applied in log order at each node. 
+We must consider when a value is fixed, how that is learnt, and when it is applied in log order at each node. 
 
-With Paxos, a value cannot change when it has been accepted by a majority of nodes in the cluster. Any node in the cluster can discover the value fixed at any given slot by asking each node what value they hold at each log slot. 
+With Paxos, a value cannot change when a majority of nodes in the cluster has accepted it. Any node in the cluster can discover the value fixed at any given slot by asking each node what value they hold at each log slot. 
 
-Whatever value is held by a majority of nodes is the fixed value. To reduce messages we can have the leader listen to the accept response messages of followers. It can then send a short `commit(S,N)` message when it learns a value has been accepted by a majority of nodes. The concept of a commit message is not covered in the original papers but is a standard optimisation known as a Paxos "phase 3" message. Yet we do not need to send it in a seperate network packet. 
+Whatever value is held by a majority of nodes is the fixed value. To reduce messages we can have the leader listen to the accept response messages of followers. It can then send a short `commit(S,N)` message when it learns a value has been accepted by a majority of nodes. The concept of a commit message is not covered in the original papers but is a standard optimisation known as a Paxos "phase 3" message. Yet, we do not need to send it in a separate network packet. 
 
-An alternative to the commit message is to simply have all nodes exchange message to learn which values are fixed at each slow. The algorithm ensures once a value is fixed it is always fixed. So any mechanism can be used to learn which values have been fixed. Below we will introduce a `catchup` message to allow nodes to request retransmission of values that were sent in lost `accept` messages. This is a simple "learning" mechanism. 
+An alternative to the commit message is to simply have all nodes exchange message to learn which values are fixed at each slow. The algorithm ensures once a value is fixed it is always fixed. So any mechanism may be used to learn which values have been fixed. Below we will introduce a `catchup` message to allow nodes to request retransmission of values that were sent in lost `accept` messages. This is a simple "learning" mechanism. 
 
-Each leader only proposes a unique `V` for any `{S,N}` pair. If it does not get a successful response it will increment the counter within the higher bits of `N` in any new messages. The `N` is unique to each node by encoding the node identifier into the lower bits. If followers see a `commit(S,N)` and it has seen the corresponding `accept(S,N,V)` it has now learnt which exact `V` is fixed at the slot `S`.
+Each leader only proposes a unique `V` for any `{S,N}` pair. If it does not get a successful majority positive response must increment the counter within the higher bits of `N` in any new messages. The `N` is unique to each node by encoding the node identifier into the lower bits. If followers see a `commit(S,N)` and it has seen the corresponding `accept(S,N,V)` it has now learnt which exact `V` is fixed at the slot `S`.
   
-To reduce network roundtrips we can simply piggyback the the short commit message at the beginning of the next leader message. Trex uses one byte for the message type, one byte for the node identifier, four bytes for the counter, and eight bytes for the slot number. This means that a commit message is just fourteen bytes placed at the beginning of the next accept message sent from the leader. 
+To reduce network roundtrips, we can piggyback the short commit message at the beginning of the next leader message which is typically the subsequent `accept` message. The repository uses one byte for the message type, one for the node identifier, four for the counter, and eight for the slot number. This means that a commit message is just fourteen bytes placed at the beginning of the next accept message sent from the leader. 
 
-When each follower has learnt that all prior slots have been fixed it can "up-call" to the value `V` to the host application. This is an application specific callback that can do whatever the host application desires to do. The point being that every node will up-call values in the same order. 
+When each follower learns that all prior slots have been fixed, it can "up-call" the value `V` to the host application. This is an application-specific callback that can do whatever the host application desires. The point is that every node will up-call values in the same order. 
 
-Recall that the values are actually remote proceedure call commands that are applied to the host application state. In our example of a k-v store these are `put(k,v)` or `remove(k)` operations. Trex simply uses byte arrays. The user of the library can put whatever they want into the byte arrays (e.g. json, protobuf, Avro). 
+Please remember that the values are actually remote procedure call commands that are applied to the host application state. In our example of a k-v store, these are `put(k,v)` or `remove(k)` operations. Trex simply uses byte arrays. The library's users can put whatever they want into the byte arrays (e.g., JSON, protobuf, Avro). 
 
-When there is no message loss, followers will see accept and commit messages packed together into network packets. The leader can stream accept messages such that there can be multiple outstanding values with the highest committed slot lagging behind. The challenge is when the follower sees gaps in the `S` numbers of either accept messages or commit messages due to lost or reordered messages. 
+When there is no message loss, followers will see `accept` and `commit` messages packed together into network packets. The leader can stream `accept` messages such that there can be multiple outstanding values with the highest committed slot lagging behind. The challenge is when the follower sees gaps in the `S` numbers of either accept messages or commit messages due to lost or reordered messages. 
 
-Interestingly a leader may die before it sees a majority of accept responses; so a value may be fixed, and cannot change, but no-one is aware. This scenario will be covered in the next section. 
+Interestingly, a leader may die before he sees a majority of `accept` responses, so a value may be fixed and cannot change, but no one is aware. This scenario will be covered in the next section. 
 
 ## Leader Election
 
-The leader can heartbeat messages. When a follower timeout on leader heartbeats it can increment the counter in `N` to come up with a new new unique number for the slot higher than it knows has been fixed. Node number `2` will encode its identifier in the lower bits and increment the counter in the higher bits. If the counter was previously `3` it will issue `prepare(S,N=4.2)` and the election is simply whether it receives a majority positive responses. A node can and should vote for itself. So in a three node cluster a node it only needs to exchange one message to become elected. This is optimal. We must always have a crash proof disk flush on each node before each message is sent out (else non-volatile memory or some other crash proof mechanism).  
+The paper clearly states on page 6:
 
-The positive prepare responses are known as `promise` messages. These are leader election votes. In a three node cluster a node first votes for itself, and it only needs to see on other positive responses to have been elected. It can then choose a value and issue `accept(S,N=4.2,V=32)`. To get this to work we simply need other nodes to not aggressively interfere based on heartbeats and randomised timeouts. 
+> The algorithm chooses a leader, which plays the roles of the distinguished proposer and the distinguished learner.
 
-If messages exchanges are in the order of milliseconds we can use a randomised timeout lower bounded to something like thirty milliseconds and upper bounded to a hundred milliseconds. What is optimal is of course entirely dependent on the network and disk properties of a given cluster. Getting it wrong can lead to a leader duel which is a form of live-lock. 
+It does not imply that other mechanisms are used for this purpose besides the `prepare` or `accept` messages. On the contrary, it explicitly defines the leader election mechanisms as the `prepare` and `accept` messages. The paper goes on to say on page 7: 
 
-This is simply CAP theorem in practice. You want `C` (consistency) in the case of `P` (network partitions) so you are trading off some `A` (avaiablity). You are not entirely giving up on availability you are simply picking your failure modes such that you never expericence any lack of `C` while you do experiece a lack of `A` due to too much real world `P`. 
+> ..  a reliable algorithm for electing a proposer must use
+either randomness or realtime — for example, by using timeouts. However,
+safety is ensured regardless of the success or failure of the election. 
 
-Of course if people want a faster failover they can implement more complex leader election mechanisms. The simplicity of randomised timeouts is to my mind very elegant. Exactly what might be a elegant to you depend on your application. A library like Trex should aim to be compatible with external failure detection or leader detection solutions. 
+The whole novelty of the Paxos algorithm was that it did not require real-time, which he means perfectly synchronised clocks. So, he is saying you need random timeouts or "real-time timeouts." He is suggesting that you "try random timeouts." 
 
+The leader can heartbeat messages. When a follower times out on heartbeats it can increment the counter in `N` to come up with a new unique number for the slot higher than it knows has been fixed. Node number `2` will encode its identifier in the lower bits and increment the counter in the higher bits. If the counter was previously `3`, it will issue `prepare(S,N=4.2)`, and the election is simply whether it receives a majority of positive responses. A node can and should vote for itself. So in a three node cluster a node it only needs to exchange one message to become elected. This is optimal. We must always have a crash-proof disk flush on each node before each message is sent out (else non-volatile memory or some other crash-proof mechanism).  
+
+The positive responses to `prepare` messages are known as promises. These are leader election votes. In a three-node cluster, a node first votes for itself, and it only needs to see other positive responses to have been elected. It can then choose a value and issue `accept(S,N=4.2,V=32)`. To get this to work, we simply need other nodes not to aggressively interfere based on heartbeats and randomised timeouts. 
+
+If message exchanges are in the order of milliseconds, we can use a randomised timeout, lower bound to something like thirty milliseconds and upper bound to a hundred milliseconds. What is optimal is, of course, entirely dependent on the network and disk properties of a given cluster. Getting it wrong can lead to a leader duel, which is a form of live lock. Two failed rounds at random extend your worst case. 
+
+Of course, if people want more predictable failover, they can implement more complex leader election mechanisms. This itself needs either a real-time clock or randomness. It can exchange a lot more messages to avoid live-lock. The simplicity of randomised timeouts is very elegant to me. Exactly what might be elegant to you depends on your application. Exemplary Paxos libraries should be compatible with external failure-detection or leader election libraries. 
+
+In addition to the built-in leader elections, we can add a vote of no confidence. In a real parliament, candidate leaders canvass support and exit the race when they have insufficient support. Elected leaders may also step down once they have lost support. We can use negative acknowledgement messages known as `nack` messages to both `prepare` and `accept`. Leaders can step down when they learn of a higher fixed slot in a `nack`. They can also abdicate power if it receives a majority `nack`. This is known as "backing down" in this implementation. 
+
+We can extend the protocol to allow the standard `PrepareResponse` and `AcceptResponse` messages to be either a positive acknowledgement "ack" or a negative acknowledgement "nack." The paper covers the positive acknowledgement case. The negative acknowledgement is legal so long as it does not violate the algorithm's invariants. This means that a "nack" cannot change a node's promise or its commit log. The node that receives a majority nack response can abdicate (aks "back down") and request retransmission of lost messages. 
  
 ## The Leader Take-Over Protocol
 
-What happens for slots above the maximum committed log index slot where a dead leader issued accept messages but no commit messages were seen? The new leader runs Paxos full rounds to fix values into these slots. 
+What happens for slots above the maximum committed log index slot where a dead leader issued accept messages but no commit messages were seen? The new leader uses both `prepare` and `accept` messages to fix values into these slots. Importantly, it must collaborate with any prior leader by fixing the value sent by the past leader that used the highest number. 
 
 It issues a `prepare(N,S)` for all slots `S, S+1, S+2, .. S+i` not so far learnt to have been fixed. Each other node responds with a `promise` message which is the highest uncommitted `{N,V}` pair at each slot `promise(S,N,V)`. 
 
-Obviously, a node should never issue a promise message for a slot `S` which it knows was previously fixed no matter how hight the ballot number used in the prepare message. 
+A node should never issue a promise for a slot `S` that it knows was previously fixed, no matter how high the ballot number used in the `prepare` message. 
 
-When the new candidate leader recieves a majority of promises it then selects the value with the highest `N` at each slot `S` which it then attempts to fix by sending out a fresh accept message for that `V` under its own higher `N'`.
+When the new candidate leader receives a majority of promises, it selects the value with the highest `N` at each slot `S` that it finds in the majority response. It then attempts to fix this by sending a fresh accept message for that `V` under its new higher `N`.
 
-If the new leader gets a positive majority accept response it knows the value at the slot is now fixed. The Spinnaker paper refers to this "slot recovery" phase as the leader takeover phase. 
-
-In practice it helps to issue negative responses to a `prepare` message help each node gossip about the state of the netowork and possible other leaders. We want to discover whether the other node has already committed a higher slot value and highest promised ballot number at the other node. We therefore use a `PrepareResponse` message that may be a positive acknowledgement "ack" which is a promise, or a negative acknowledgement "nack", which informs the node why the promise could not be made. 
+If the new leader gets a positive majority `accept` response, it knows the value at the slot is now fixed. The Spinnaker paper refers to this "slot recovery" phase as the leader takeover phase. 
 
 If the new leader is not aware of any uncommitted slots, it can send a prepare for the slot just higher than the last it committed. It may be the case that the new leader missed some accept messages from the previous leader. It is unaware of the full range of slots it needs to fix. One node in the majority knows the highest slot index proposed by the last leader. The ack messages holding the `promise` can state the highest accepted log index at each node. This allows the new leader to learn the full range of slots it needs to fix. It can then send out additional prepare messages as required to correctly fix all slots. 
 
