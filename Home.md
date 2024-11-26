@@ -38,7 +38,7 @@ Paxos is an algorithm for fixing many values across a cluster. This is known as 
 
 > Assume a collection of client processes which may propose a value. A consensus algorithm ensures that only one value among all proposed values is chosen.
 
-If that seems abstract, consider a sports ticket-selling website where the last ticket to the Super Bowl is on sale. Thousands of web browsers (`clients`) will offer (`propose`) the details (`value`) of different people to be applied (`fixed`) against that unique ticket number (`slot`). 
+If that seems abstract, consider a sports ticket-selling website where the last ticket to the Super Bowl is on sale. Thousands of web browsers (`clients`) will offer (`propose`) the payment details (`value`) of different football fans to be applied (`fixed`) to some unique ticket number (`slot`). 
 
 The algorithm lets a mathematical majority of nodes agree on many values concurrently. Chaining values together into a meaningful protocol to provide a reliable service is left as an exercise to the reader. 
 
