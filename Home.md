@@ -48,7 +48,7 @@ One thing that may confuse you is that your application may label "value" as som
 
 > A simple way to implement a distributed system is as a collection of clients that issue commands to a central server. The server can be described as a deterministic state machine that performs client commands in some sequence. The state machine has a current state; it performs a step by taking as input a command and producing an output and a new state. 
 
-When replicating a file-backed map as a trivial key-value datastore across three different servers, the commands may be a binary encoding of a `put(k,v)` or `remove(k)` remote procedure call.
+When replicating a file-backed map as a trivial key-value datastore across three different servers, the commands may be binary encodings of a `put(k,v)` or `remove(k)` remote procedure call. Please understand that the paper does not tell you to write your code as a state machine; it says any server can be described as a state machine for the mathematical proof. 
 
 In our map example above, the operations do not commute; they must be applied in the same order at every node in the cluster; otherwise, the maps will not match the leaders. If we label each command with a sequential index, we can enforce the ordering. 
 
