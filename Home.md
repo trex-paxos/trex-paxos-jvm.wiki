@@ -80,25 +80,25 @@ If, during a network partition, we have multiple nodes attempting to lead, who a
 
 Each leader will use a new higher `N'` at the next round to attempt to fix a value into that slot with a fresh `accept(S,N',V)` message. This means that for any given `{N,S}` pair, only one unique proposed `V` exists.
 
-## Choosing A Value: Fix It And Then Commit It
+## Choosing A Value: Fix It And Then Fixing It
 
 We must consider when a value is fixed, how that is learnt, and when it is applied in log order at each node. 
 
 With Paxos, a value cannot change when a majority of nodes in the cluster has accepted it. Any node in the cluster can discover the value fixed at any given slot by asking each node what value they hold at each log slot. 
 
-Whatever value is held by a majority of nodes is the fixed value. To reduce messages we can have the leader listen to the accept response messages of followers. It can then send a short `commit(S,N)` message when it learns a value has been accepted by a majority of nodes. The concept of a commit message is not covered in the original papers but is a standard optimisation known as a Paxos "phase 3" message. Yet, we do not need to send it in a separate network packet. 
+Whatever value is held by a majority of nodes is the fixed value. To reduce messages we can have the leader listen to the accept response messages of followers. It can then send a short `fixed(S,N)` message when it learns a value has been accepted by a majority of nodes. Yet, we do not need to send it in a separate network packet. 
 
-An alternative to the commit message is to simply have all nodes exchange message to learn which values are fixed at each slow. The algorithm ensures once a value is fixed it is always fixed. So any mechanism may be used to learn which values have been fixed. Below we will introduce a `catchup` message to allow nodes to request retransmission of values that were sent in lost `accept` messages. This is a simple "learning" mechanism. 
+An alternative to the fixed message is to simply have all nodes exchange message to learn which values are fixed at each slot. Else to use some true multicast networking. The algorithm ensures once a value is fixed it is always fixed. So any mechanism may be used to learn which values have been fixed. Below we will introduce a `catchup` message to allow nodes to request retransmission of values that were sent in lost `accept` messages. This is a simple "learning" mechanism. 
 
-Each leader only proposes a unique `V` for any `{S,N}` pair. If it does not get a successful majority positive response must increment the counter within the higher bits of `N` in any new messages. The `N` is unique to each node by encoding the node identifier into the lower bits. If followers see a `commit(S,N)` and it has seen the corresponding `accept(S,N,V)` it has now learnt which exact `V` is fixed at the slot `S`.
+Each leader only proposes a unique `V` for any `{S,N}` pair. If it does not get a successful majority positive response must increment the counter within the higher bits of `N` in any new messages. The `N` is unique to each node by encoding the node identifier into the lower bits. If followers see a `fixed(S,N)` and it has seen the corresponding `accept(S,N,V)`, it has now learned which exact `V` is fixed at the slot `S`.
   
-To reduce network roundtrips, we can piggyback the short commit message at the beginning of the next leader message which is typically the subsequent `accept` message. The repository uses one byte for the message type, one for the node identifier, four for the counter, and eight for the slot number. This means that a commit message is just fourteen bytes placed at the beginning of the next accept message sent from the leader. 
+To reduce network roundtrips, we can piggyback the short fixed message at the beginning of the next leader message which is typically the subsequent `accept` message. The repository uses one byte for the message type, one for the node identifier, four for the counter, and eight for the slot number. This means that a fixed message is just fourteen bytes placed at the beginning of the next accept message sent from the leader. 
 
 When each follower learns that all prior slots have been fixed, it can "up-call" the value `V` to the host application. This is an application-specific callback that can do whatever the host application desires. The point is that every node will up-call values in the same order. 
 
 Please remember that the values are actually remote procedure call commands that are applied to the host application state. In our example of a k-v store, these are `put(k,v)` or `remove(k)` operations. Trex simply uses byte arrays. The library's users can put whatever they want into the byte arrays (e.g., JSON, protobuf, Avro). 
 
-When there is no message loss, followers will see `accept` and `commit` messages packed together into network packets. The leader can stream `accept` messages such that there can be multiple outstanding values with the highest committed slot lagging behind. The challenge is when the follower sees gaps in the `S` numbers of either accept messages or commit messages due to lost or reordered messages. 
+When there is no message loss, followers will see `accept` and `fixed` messages packed together into network packets. The leader can stream `accept` messages such that there can be multiple outstanding values with the highest fixed slot lagging behind. The challenge is when the follower sees gaps in the `S` numbers of either accept messages or fixed messages due to lost or reordered messages. 
 
 Interestingly, a leader may die before he sees a majority of `accept` responses, so a value may be fixed and cannot change, but no one is aware. This scenario will be covered in the next section. 
 
@@ -152,18 +152,18 @@ Alternatively, consider if the accept message `accept(S=10,N=1.1,V=32)` only arr
 
 ## Retransmission
 
-A leader can stream `accept` messages without awaiting a replay for each slow. If we stream five messages, and three are dropped, a leader might learn that the first and fifth slots are fixed. What is in the other three slots? That depends on whether any of the messages got through. Imagine the leader then crashes and comes back as a follower after another node has been leading for a while. It will learn from a commit message about a higher slot being fixed. It needs to request retransmission to learn about what happened to the lower slots. 
+A leader can stream `accept` messages without awaiting a replay for each slow. If we stream five messages, and three are dropped, a leader might learn that the first and fifth slots are fixed. What is in the other three slots? That depends on whether any of the messages got through. Imagine the leader then crashes and comes back as a follower after another node has been leading for a while. It will learn from a `fixed` message about a higher slot being fixed. It needs to request retransmission to learn about what happened to the lower slots. 
 
-To cover this case, we can add a `Catchup` message. This message can state the last slot known to be committed and may be sent to any node in the cluster. The `CatchupResponse` will send the fixed values above the slot in the request. This is simply a method to learn the fixed values efficiently. The node getting the `CatchupResponse` must not update its promise, as that would be a protocol violation. It should journal and up-call the slots that it has not previously committed. It must then journal that it has committed new slots. 
+To cover this case, we can add a `Catchup` message. This message can state the last slot known to be fixed and may be sent to any node in the cluster. The `CatchupResponse` will send the fixed values above the slot in the request. This is simply a method to learn the fixed values efficiently. The node getting the `CatchupResponse` must not update its promise, as that would be a protocol violation. It should journal and up-call the slots that it has not previously fixed. It must then journal that it has fixed new slots. 
 
 ## Safety Assertions
 
 How can we be sure that any library implements the Paxos Algorithm correctly? This library does the following: 
 
 1. Asserts that we are do not update the promise outside of processing a `prepare` or `accept` message. 
-2. Asserts that we do not increment the committed slot outside of processing specific "learning" messages. 
+2. Asserts that we do not increment the fixed slot outside of processing specific "learning" messages. 
 3. Asserts that promises only increment. 
-4. Asserts that the committed slot index only increments. 
+4. Asserts that the fixed slot index only increments. 
 5. Documents clearly that a journal must flush the disk when the sync method is called. 
 6. Documents clearly order the journal to write the promise and progress state last. 
 
